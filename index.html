@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Quality First Consultants — Pareto Chart Analysis</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <!-- Tailwind for styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <!-- PapaParse (CSV) -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+
+  <!-- SheetJS (for Excel upload reading) -->
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+
+  <!-- ExcelJS + FileSaver for Excel export with embedded images -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs/dist/exceljs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+
+  <style>
+    .app-bg { background: linear-gradient(180deg,#f8fafc 0%, #eef2ff 100%); }
+    .card { background: white; border-radius: 12px; box-shadow: 0 8px 30px rgba(15,23,42,0.06); }
+    .muted { color:#64748b; }
+    pre.sample { white-space:pre-wrap; font-size:12px; background:#0f172a; color:#f8fafc; padding:12px; border-radius:8px; }
+  </style>
+</head>
+<body class="app-bg min-h-screen p-6">
+  <div class="max-w-7xl mx-auto space-y-6">
+
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <div class="text-xl font-bold">Quality First Consultants — Pareto Chart Analysis</div>
+        <div class="text-sm muted">Upload CSV/Excel, analyze defects, export full Excel report with charts</div>
+      </div>
+      <div class="flex gap-3 items-center">
+        <button id="downloadRawCSV" class="px-3 py-2 bg-indigo-600 text-white rounded hover:shadow">Export Input CSV</button>
+        <button id="exportAnalysisCSV" class="px-3 py-2 bg-green-600 text-white rounded hover:shadow">Export Analysis CSV</button>
+        <button id="exportAnalysisXLSX" class="px-3 py-2 bg-blue-600 text-white rounded hover:shadow">Export Analysis Excel</button>
+        <button id="exportFullReport" class="px-3 py-2 bg-purple-600 text-white rounded hover:shadow">Export Full Report (Excel)</button>
+      </div>
+    </header>
+
+    <!-- Controls + Input -->
+    <div class="grid md:grid-cols-3 gap-6">
+      <section class="col-span-1 card p-4 space-y-4">
+        <h3 class="font-semibold">Input Rejection Data</h3>
+        <div class="text-sm muted">Paste CSV or upload Excel (.xls/.xlsx) or CSV. Required columns: <code>date, part, defect, count</code> (auto-maps similar names).</div>
+
+        <label class="block">
+          <span class="text-sm font-medium">Paste CSV (or edit sample)</span>
+          <textarea id="csvInput" rows="8" class="mt-1 block w-full rounded border p-2" placeholder="date,part,defect,count"></textarea>
+        </label>
+
+        <div class="flex gap-2">
+          <input id="fileInput" type="file" accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" class="hidden" />
+          <button id="loadSample" class="px-3 py-2 bg-sky-600 text-white rounded">Load Sample</button>
+          <button id="parseBtn" class="px-3 py-2 bg-indigo-600 text-white rounded">Parse & Analyze</button>
+          <label for="fileInput" class="px-3 py-2 bg-gray-200 rounded cursor-pointer">Upload CSV/Excel</label>
+        </div>
+
+        <div>
+          <h4 class="text-sm font-semibold mt-2">Sample CSV format</h4>
+          <pre class="sample">date,part,defect,count
+2025-01,PartA,Surface,12
+2025-01,PartB,Dimension,5
+2025-02,PartA,Surface,8
+2025-02,PartC,Paint,20
+2025-03,PartD,Weld,15</pre>
+        </div>
+
+        <div class="text-xs muted mt-2">
+          <strong>Note:</strong> If your CSV has different column names we attempt to auto-map common variations (qty, quantity, reason, issue...). Counts that include text like "pcs" or "nos" will be cleaned automatically.
+        </div>
+      </section>
+
+      <!-- Charts -->
+      <section class="col-span-2 grid gap-6">
+        <div class="card p-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="font-semibold">Pareto Chart — Defects</h3>
+              <div class="muted text-sm">Bars = defect frequency. Line = cumulative %. Red dashed = 80% cutoff.</div>
+            </div>
+            <div class="flex gap-2">
+              <button id="toggle80" class="px-3 py-2 bg-yellow-400 text-black rounded">Toggle 80% Line</button>
+              <button id="paretoSave" class="px-3 py-2 bg-indigo-500 text-white rounded">Save Pareto Image</button>
+            </div>
+          </div>
+          <div class="mt-3">
+            <canvas id="paretoChart" height="160"></canvas>
+          </div>
+        </div>
+
+        <div class="card p-4">
+          <h4 class="font-semibold">Pareto — Top 5 Parts by Defect</h4>
+          <canvas id="partParetoChart" height="200"></canvas>
+        </div>
+
+        <!-- NEW SECTION: Individual Pareto Charts (Top 5 parts) -->
+        <div id="individualParetoWrapper" class="grid md:grid-cols-2 gap-6"></div>
+
+        <div class="card p-4 grid md:grid-cols-2 gap-4">
+          <div>
+            <h4 class="font-semibold">Histogram — Rejection Counts (Parts)</h4>
+            <canvas id="histogramChart" height="200"></canvas>
+          </div>
+          <div>
+            <h4 class="font-semibold">Stratification — Parts vs Defects</h4>
+            <canvas id="stratificationChart" height="200"></canvas>
+            <div class="text-xs muted mt-2">Use stratification to split actions by part and defect.</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Tables / Preview -->
+    <div class="grid md:grid-cols-2 gap-6">
+      <div class="card p-4">
+        <h3 class="font-semibold">Preview (first 10 rows) — Click headers to sort</h3>
+        <div id="previewWrapper" class="mt-3 overflow-x-auto">
+          <table id="previewTable" class="table-auto border-collapse border border-gray-300 w-full text-sm"></table>
+        </div>
+
+        <h3 class="font-semibold mt-6">Top 5 Rejections — By Part</h3>
+        <table id="topParts" class="w-full text-sm mt-3"></table>
+
+        <h3 class="font-semibold mt-6">Top 5 Rejections — By Defect</h3>
+        <table id="topDefects" class="w-full text-sm mt-3"></table>
+      </div>
+
+      <div class="card p-4 space-y-3">
+        <h3 class="font-semibold">Insights & How to Use</h3>
+        <ul class="list-disc ml-5 muted">
+          <li>Focus on the vital few defects (Pareto 80/20).</li>
+          <li>Use stratification to assign responsibility by part/defect.</li>
+          <li>Export full Excel report for leadership review.</li>
+        </ul>
+      </div>
+    </div>
+
+    <footer class="text-center muted mt-4">© Quality First Consultants — Pareto Chart Analysis</footer>
+  </div>
+
+  <script>
+    // Utilities
+    function sum(arr){ return arr.reduce((a,b)=>a+b,0); }
+    function toNumber(v){
+      if(v===null||v===undefined) return 0;
+      const s = String(v).trim();
+      if(s==="") return 0;
+      const cleaned = s.replace(/[^0-9.\-]/g,"");
+      const n = Number(cleaned);
+      return isNaN(n)?0:n;
+    }
+
+    // header mapping (kept original)
+    const headerMap={date:["date","dt","month","time"],part:["part","part no","part_no","partno","component","item","product","pn","part#"],defect:["defect","reason","failure","issue","defects","type"],count:["count","qty","quantity","nos","number","qtypcs"]};
+    function normalizeHeaders(row){
+      const out={};
+      for(const key in row){
+        const k=key.toLowerCase().trim();
+        let mapped=null;
+        for(const target in headerMap){
+          if(headerMap[target].some(h=>k.includes(h))){mapped=target;break;}
+        }
+        if(mapped) out[mapped]=row[key];
+      }
+      return out;
+    }
+
+    // fallback lookup for weird headers / variations
+    function fallbackField(row, candidates){
+      for(const k of Object.keys(row)){
+        const lk=k.toLowerCase();
+        for(const cand of candidates){
+          if(lk.includes(cand.toLowerCase()) && row[k]!==undefined && row[k]!==null && String(row[k]).trim()!==""){
+            return row[k];
+          }
+        }
+      }
+      return undefined;
+    }
+
+    const csvInput=document.getElementById('csvInput');
+    const loadSample=document.getElementById('loadSample');
+    const parseBtn=document.getElementById('parseBtn');
+    const fileInput=document.getElementById('fileInput');
+    const previewTable=document.getElementById('previewTable');
+    const topPartsEl=document.getElementById('topParts');
+    const topDefectsEl=document.getElementById('topDefects');
+    const downloadRawCSV=document.getElementById('downloadRawCSV');
+    const exportAnalysisCSV=document.getElementById('exportAnalysisCSV');
+    const exportAnalysisXLSX=document.getElementById('exportAnalysisXLSX');
+    const exportFullReportBtn=document.getElementById('exportFullReport');
+    const paretoSave=document.getElementById('paretoSave');
+    const toggle80=document.getElementById('toggle80');
+
+    const sampleCSV=`date,part,defect,count
+2025-01,PartA,Surface,12
+2025-01,PartB,Dimension,5
+2025-02,PartA,Surface,8
+2025-02,PartC,Paint,20
+2025-03,PartD,Weld,15
+2025-03,PartA,Surface,6
+2025-04,PartB,Surface,9
+2025-04,PartE,Paint,11
+2025-05,PartC,Paint,13`;
+
+    csvInput.value=sampleCSV;
+    loadSample.addEventListener('click',()=>{csvInput.value=sampleCSV;});
+
+    let previewRows=[];
+    let sortState={col:null,asc:true};
+
+    function renderPreview(rows){
+      previewRows=rows.map(r=>({date:r.date||'',part:r.part||'',defect:r.defect||'',count:r.count||''}));
+      if(sortState.col){
+        previewRows.sort((a,b)=>{
+          let av=a[sortState.col],bv=b[sortState.col];
+          if(sortState.col==='count'){av=toNumber(av);bv=toNumber(bv);}
+          if(av<bv)return sortState.asc?-1:1;
+          if(av>bv)return sortState.asc?1:-1;
+          return 0;
+        });
+      }
+      const headers=['date','part','defect','count'];
+      let html='<thead><tr>';
+      headers.forEach(h=>{
+        let arrow=(sortState.col===h)?(sortState.asc?' ▲':' ▼'):'';
+        html+=`<th class="border px-2 py-1 bg-gray-100 cursor-pointer" data-col="${h}">${h}${arrow}</th>`;
+      });
+      html+='</tr></thead><tbody>';
+      previewRows.slice(0,10).forEach(r=>{
+        html+='<tr>';
+        headers.forEach(h=>html+=`<td class="border px-2 py-1">${r[h]||''}</td>`);
+        html+='</tr>';
+      });
+      html+='</tbody>';
+      previewTable.innerHTML=html;
+      previewTable.querySelectorAll('th').forEach(th=>{
+        th.onclick=()=>{
+          const col=th.dataset.col;
+          if(sortState.col===col) sortState.asc=!sortState.asc;
+          else {sortState.col=col;sortState.asc=true;}
+          renderPreview(previewRows);
+        }
+      });
+    }
+
+    // globals used later (preserve for export)
+    let rawData=[],paretoData=[],topParts=[],topDefects=[];
+    let paretoChart=null,histChart=null,stratChart=null,partParetoChart=null,show80Line=true;
+
+    // PARSE & ANALYZE from pasted CSV
+    parseBtn.addEventListener('click',()=>{ 
+      const raw=csvInput.value.trim();
+      if(!raw){alert('Paste CSV or upload Excel file first.');return;}
+      Papa.parse(raw,{header:true,skipEmptyLines:true,transformHeader:h=>h.trim(),complete:function(results){
+        // Map each parsed row with robust fallback
+        const rows=results.data.map(r=>{
+          const n=normalizeHeaders(r);
+          // fallback lookup for part/defect/date/count if normalize failed
+          const partVal = n.part || fallbackField(r,['part','item','component','product','pn','partno','part no']);
+          const defectVal = n.defect || fallbackField(r,['defect','reason','issue','failure','type']);
+          const dateVal = n.date || fallbackField(r,['date','month','dt','time']);
+          const countVal = toNumber(n.count || fallbackField(r,['count','qty','quantity','nos','number']) || r.count || 0);
+          return {date:dateVal||'',part:partVal||'UNKNOWN',defect:defectVal||'UNKNOWN',count:countVal};
+        });
+        rawData=rows;
+        analyze(rows);
+      },error:function(err){alert('CSV parse error: '+err.message);}});
+    });
+
+    // FILE UPLOAD (CSV or Excel)
+    fileInput.addEventListener('change',(ev)=>{
+      const f=ev.target.files[0];
+      if(!f) return;
+      if(f.name.toLowerCase().endsWith('.csv')){
+        Papa.parse(f,{header:true,skipEmptyLines:true,complete:function(results){
+          const rows=results.data.map(r=>{
+            const n=normalizeHeaders(r);
+            const partVal = n.part || fallbackField(r,['part','item','component','product','pn','partno','part no']);
+            const defectVal = n.defect || fallbackField(r,['defect','reason','issue','failure','type']);
+            const dateVal = n.date || fallbackField(r,['date','month','dt','time']);
+            const countVal = toNumber(n.count || fallbackField(r,['count','qty','quantity','nos','number']) || r.count || 0);
+            return {date:dateVal||'',part:partVal||'UNKNOWN',defect:defectVal||'UNKNOWN',count:countVal};
+          });
+          rawData=rows;
+          renderPreview(rows.map(r=>({date:r.date,part:r.part,defect:r.defect,count:r.count})));
+          analyze(rows);
+        }});
+      } else {
+        const reader=new FileReader();
+        reader.onload=(e)=>{
+          const data=new Uint8Array(e.target.result);
+          const wb=XLSX.read(data,{type:'array'});
+          const sheet=wb.Sheets[wb.SheetNames[0]];
+          const json=XLSX.utils.sheet_to_json(sheet,{defval:''});
+          // debug: show headers detected
+          console.log("Excel first row keys:", Object.keys(json[0] || {}));
+          const rows=json.map(r=>{
+            const n=normalizeHeaders(r);
+            const partVal = n.part || fallbackField(r,['part','item','component','product','pn','partno','part no','part#']);
+            const defectVal = n.defect || fallbackField(r,['defect','reason','issue','failure','type']);
+            const dateVal = n.date || fallbackField(r,['date','month','dt','time']);
+            const countVal = toNumber(n.count || fallbackField(r,['count','qty','quantity','nos','number']) || r.count || r.Count || 0);
+            return {date:dateVal||'',part:partVal||'UNKNOWN',defect:defectVal||'UNKNOWN',count:countVal};
+          });
+          csvInput.value='';
+          rawData=rows;
+          renderPreview(rows.map(r=>({date:r.date,part:r.part,defect:r.defect,count:r.count})));
+          analyze(rows);
+        };
+        reader.readAsArrayBuffer(f);
+      }
+    });
+
+    // MAIN ANALYZE function (kept original logic, extended for per-part pareto)
+    function analyze(rows){
+      if(!rows || rows.length===0){alert('No rows to analyze'); return;}
+
+      const defectMap=new Map(),partMap=new Map(),partDefectMap=new Map();
+      rows.forEach(r=>{
+        const c=toNumber(r.count||0);
+        defectMap.set(r.defect,(defectMap.get(r.defect)||0)+c);
+        partMap.set(r.part,(partMap.get(r.part)||0)+c);
+        partDefectMap.set(r.part+'||'+r.defect,(partDefectMap.get(r.part+'||'+r.defect)||0)+c);
+      });
+
+      // Defect Pareto
+      const defectArray=Array.from(defectMap.entries()).map(([def,cnt])=>({def,cnt})).sort((a,b)=>b.cnt-a.cnt);
+      const total=sum(defectArray.map(d=>d.cnt));
+      const cumPercent=[];
+      let cum=0; defectArray.forEach(d=>{cum+=d.cnt; cumPercent.push((cum/total*100).toFixed(1))});
+      const ctx=document.getElementById('paretoChart').getContext('2d');
+      if(paretoChart) paretoChart.destroy();
+      paretoChart=new Chart(ctx,{
+        type:'bar',
+        data:{
+          labels:defectArray.map(d=>d.def),
+          datasets:[{type:'bar',label:'Count',data:defectArray.map(d=>d.cnt),backgroundColor:'#4f46e5'},
+                    {type:'line',label:'Cumulative %',data:cumPercent,borderColor:'#ef4444',borderWidth:2,yAxisID:'y1'}]
+        },
+        options:{
+          responsive:true,
+          scales:{
+            y:{beginAtZero:true, position:'left'},
+            y1:{beginAtZero:true, position:'right', min:0,max:100,ticks:{callback:v=>v+'%'}}
+          }
+        }
+      });
+
+      // Histogram — Part counts
+      const partArray=Array.from(partMap.entries()).map(([part,cnt])=>({part,cnt})).sort((a,b)=>b.cnt-a.cnt);
+      const ctx2=document.getElementById('histogramChart').getContext('2d');
+      if(histChart) histChart.destroy();
+      histChart=new Chart(ctx2,{type:'bar',data:{labels:partArray.map(p=>p.part),datasets:[{label:'Count',data:partArray.map(p=>p.cnt),backgroundColor:'#10b981'}]},options:{responsive:true,plugins:{legend:{display:false}}}});
+
+      // Stratification — stacked bar part vs defect
+      const defectsSet=new Set(rows.map(r=>r.defect)); const defectsArr=Array.from(defectsSet);
+      const datasets=defectsArr.map((d,i)=>({label:d,data:partArray.map(p=>partDefectMap.get(p.part+'||'+d)||0),backgroundColor: `hsl(${i*45%360},60%,50%)`}));
+      const ctx3=document.getElementById('stratificationChart').getContext('2d');
+      if(stratChart) stratChart.destroy();
+      stratChart=new Chart(ctx3,{type:'bar',data:{labels:partArray.map(p=>p.part),datasets},options:{responsive:true,scales:{x:{stacked:true},y:{stacked:true}}}});
+
+      // --------------------------
+      // PART-WISE PARETO (Top 5 Parts) — KEEP existing stacked chart as-is
+      // --------------------------
+      const top5Parts=partArray.slice(0,5).map(p=>p.part);
+      const topPartsMatrix=top5Parts.map(part=>defectsArr.map(def=>partDefectMap.get(part+'||'+def)||0));
+      const datasets2=defectsArr.map((def,idx)=>({label:def,data:topPartsMatrix.map(row=>row[idx]),backgroundColor:`hsl(${idx*60%360},70%,50%)`}));
+      const ctx4=document.getElementById('partParetoChart').getContext('2d');
+      if(partParetoChart) partParetoChart.destroy();
+      partParetoChart=new Chart(ctx4,{
+        type:'bar',
+        data:{labels:top5Parts,datasets:datasets2},
+        options:{responsive:true,plugins:{legend:{position:'bottom'}},scales:{x:{stacked:true},y:{stacked:true}}}
+      });
+
+      // Top 5 tables
+      const top5PartsTable=partArray.slice(0,5);
+      const top5DefectsTable=defectArray.slice(0,5);
+      // set globals for export usage
+      topParts = top5PartsTable;
+      topDefects = top5DefectsTable;
+
+      topPartsEl.innerHTML='<tr><th class="border px-2 py-1 bg-gray-100">Part</th><th class="border px-2 py-1 bg-gray-100">Count</th></tr>'+
+        top5PartsTable.map(r=>`<tr><td class="border px-2 py-1">${r.part}</td><td class="border px-2 py-1">${r.cnt}</td></tr>`).join('');
+      topDefectsEl.innerHTML='<tr><th class="border px-2 py-1 bg-gray-100">Defect</th><th class="border px-2 py-1 bg-gray-100">Count</th></tr>'+
+        top5DefectsTable.map(r=>`<tr><td class="border px-2 py-1">${r.def}</td><td class="border px-2 py-1">${r.cnt}</td></tr>`).join('');
+
+      // --------------------------
+      // INDIVIDUAL PARETO CHARTS FOR TOP 5 PARTS (new)
+      // --------------------------
+      const wrapper=document.getElementById('individualParetoWrapper');
+      wrapper.innerHTML=""; // clear old
+
+      // For debugging - show top5 parts in console
+      console.log("Top 5 parts (for individual charts):", top5Parts);
+
+      partArray.slice(0,5).forEach((p, idx) => {
+        const partName = p.part;
+        // collect defects only for this part
+        const defectsForPart = Array.from(defectsSet).map(def => {
+          return { def, cnt: partDefectMap.get(partName + '||' + def) || 0 };
+        }).filter(d=>d.cnt>0).sort((a,b)=>b.cnt-a.cnt);
+
+        if(defectsForPart.length===0){
+          // if no defect rows for this part (edge-case), show a small note
+          const note=document.createElement('div');
+          note.className='card p-4';
+          note.innerHTML=`<div class="font-semibold mb-2">Pareto — ${partName}</div><div class="text-sm muted">No defect data for this part.</div>`;
+          wrapper.appendChild(note);
+          return;
+        }
+
+        const totalPart = sum(defectsForPart.map(d=>d.cnt));
+        let cumP=0;
+        const cumPercentForPart = defectsForPart.map(d=>{ cumP += d.cnt; return (cumP/totalPart*100).toFixed(1); });
+
+        const card=document.createElement("div");
+        card.className="card p-4";
+        // set data-part on canvas so export can pick up the true part name
+        card.innerHTML=`<h4 class="font-semibold mb-2">Pareto — ${partName}</h4>
+          <canvas id="partPareto_ind_${idx}" data-part="${partName}" height="200"></canvas>`;
+        wrapper.appendChild(card);
+
+        const ctxInd = card.querySelector("canvas").getContext("2d");
+        new Chart(ctxInd,{
+          type:'bar',
+          data:{
+            labels: defectsForPart.map(d=>d.def),
+            datasets:[
+              {type:'bar',label:'Count',data:defectsForPart.map(d=>d.cnt),backgroundColor:'#3b82f6'},
+              {type:'line',label:'Cumulative %',data:cumPercentForPart,borderColor:'#ef4444',borderWidth:2,yAxisID:'y1'}
+            ]
+          },
+          options:{
+            responsive:true,
+            scales:{
+              y:{beginAtZero:true,position:'left'},
+              y1:{beginAtZero:true,position:'right',min:0,max:100,ticks:{callback:v=>v+'%'}}
+            }
+          }
+        });
+      });
+
+      // Render preview first 10
+      renderPreview(rows);
+    }
+
+    // Excel export including embedding charts (uses canvas data-part attribute)
+    document.getElementById("exportFullReport").addEventListener("click", async ()=>{
+      if(!rawData || rawData.length===0){ alert("Run analysis first."); return; }
+      const wb = new ExcelJS.Workbook();
+      const wsData = wb.addWorksheet("Raw Data");
+      const wsSummary = wb.addWorksheet("Summary");
+      const wsCharts = wb.addWorksheet("Charts");
+
+      wsData.columns = [
+        {header:"Date", key:"date", width:15},
+        {header:"Part", key:"part", width:25},
+        {header:"Defect", key:"defect", width:25},
+        {header:"Count", key:"count", width:12}
+      ];
+      // write rawData rows (rawData objects with keys date, part, defect, count)
+      rawData.forEach(r=>wsData.addRow([r.date, r.part, r.defect, r.count]));
+
+      // Summary: top parts & defects (use globals set in analyze)
+      wsSummary.addRow(["Top 5 Parts"]);
+      (topParts||[]).forEach(r=> wsSummary.addRow([r.part, r.cnt]));
+      wsSummary.addRow([]);
+      wsSummary.addRow(["Top 5 Defects"]);
+      (topDefects||[]).forEach(r=> wsSummary.addRow([r.def, r.cnt]));
+
+      // Charts: convert canvases to images and embed
+      let row = 1;
+      async function addCanvasToSheet(canvas, title){
+        if(!canvas) return;
+        const imgData = canvas.toDataURL("image/png");
+        const imgId = wb.addImage({ base64: imgData, extension: 'png' });
+        wsCharts.addRow([title]);
+        wsCharts.addImage(imgId,{tl:{col:0,row:row}, ext:{width:500,height:300}});
+        row += 20;
+      }
+
+      // main charts
+      await addCanvasToSheet(document.getElementById('paretoChart'), 'Pareto — Defects');
+      await addCanvasToSheet(document.getElementById('partParetoChart'), 'Pareto — Top 5 Parts (Stacked)');
+      await addCanvasToSheet(document.getElementById('histogramChart'), 'Histogram — Parts');
+      await addCanvasToSheet(document.getElementById('stratificationChart'), 'Stratification');
+
+      // individual per-part charts (use data-part attribute)
+      const canvases = document.querySelectorAll('#individualParetoWrapper canvas');
+      canvases.forEach((c, i) => {
+        const partName = c.dataset.part || `Part ${i+1}`;
+        addCanvasToSheet(c, `Pareto — ${partName}`);
+      });
+
+      const buf = await wb.xlsx.writeBuffer();
+      saveAs(new Blob([buf]), "Full_Report_with_Charts.xlsx");
+    });
+
+  </script>
+</body>
+</html>
